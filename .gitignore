@@ -1,0 +1,9 @@
+# Debug and diagnostic scripts
+debug*.ps1
+check_*.ps1
+validate*.ps1
+verify_*.ps1
+
+# Intermediate/old outputs
+LooperMonitor1.maxpat
+LooperMonitor2.amxd

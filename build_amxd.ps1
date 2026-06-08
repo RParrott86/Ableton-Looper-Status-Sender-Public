@@ -61,13 +61,9 @@ $firstJsonBytes = New-Object byte[] $json1Size
 [Array]::Copy($origBytes, 48, $firstJsonBytes, 0, $json1Size)
 $mainPatcher = [System.Text.Encoding]::UTF8.GetString($firstJsonBytes)
 
-# Remove ctlout patchlines
-$ctloutIds = @("obj-185", "obj-190", "obj-195", "obj-200", "obj-214", "obj-219", "obj-224", "obj-229", "obj-78", "obj-83", "obj-88", "obj-93", "obj-105", "obj-108", "obj-113", "obj-118")
+# Mute original ctlout objects by changing them to print (preserves all patchlines/routing)
 $modified = $mainPatcher
-foreach ($id in $ctloutIds) {
-    $pattern = ',\s*\{\s*"patchline"\s*:\s*\{\s*"destination"\s*:\s*\[\s*"' + [regex]::Escape($id) + '"[^}]*\}[^}]*\}'
-    $modified = [regex]::Replace($modified, $pattern, '')
-}
+$modified = $modified -replace '"text"\s*:\s*"ctlout"', '"text" : "print ---muted"'
 
 # Read CC Matrix content and add new objects
 $ccMatrixContent = Get-Content "$projectDir\LooperCCMatrix.maxpat" -Raw

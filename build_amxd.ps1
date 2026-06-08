@@ -61,18 +61,17 @@ $firstJsonBytes = New-Object byte[] $json1Size
 [Array]::Copy($origBytes, 48, $firstJsonBytes, 0, $json1Size)
 $mainPatcher = [System.Text.Encoding]::UTF8.GetString($firstJsonBytes)
 
-# Add bpatcher args so each selectTrack instance auto-selects a different track
-# obj-36 (row 1, y=28) → args 0, obj-8 (row 2, y=54) → args 1,
-# obj-16 (row 3, y=78) → args 2, obj-33 (row 4, y=103) → args 3
+# Give each selectTrack bpatcher a unique varname for state persistence
+# obj-36 (row 1, y=28), obj-8 (row 2, y=54), obj-16 (row 3, y=78), obj-33 (row 4, y=103)
 $modified = $mainPatcher
 $modified = $modified -replace '("id"\s*:\s*"obj-36"[^}]*"name"\s*:\s*"selectTrack\.maxpat")', '$1,
-					"args" : [ 0 ]'
+					"varname" : "loopTrack1"'
 $modified = $modified -replace '("id"\s*:\s*"obj-8"[^}]*"name"\s*:\s*"selectTrack\.maxpat")', '$1,
-					"args" : [ 1 ]'
+					"varname" : "loopTrack2"'
 $modified = $modified -replace '("id"\s*:\s*"obj-16"[^}]*"name"\s*:\s*"selectTrack\.maxpat")', '$1,
-					"args" : [ 2 ]'
+					"varname" : "loopTrack3"'
 $modified = $modified -replace '("id"\s*:\s*"obj-33"[^}]*"name"\s*:\s*"selectTrack\.maxpat")', '$1,
-					"args" : [ 3 ]'
+					"varname" : "loopTrack4"'
 
 # Read CC Matrix content and add new objects
 $ccMatrixContent = Get-Content "$projectDir\LooperCCMatrix.maxpat" -Raw
@@ -262,62 +261,86 @@ $modifiedBytes = [System.Text.Encoding]::UTF8.GetBytes($modified)
 $newJson1Size = $modifiedBytes.Length
 Write-Host "New JSON1 size: $newJson1Size bytes (was $json1Size)"
 
-# Modify JSON2 (selectTrack.maxpat) to add auto-selection based on #1 argument
+# Modify JSON2 (selectTrack.maxpat) to add selection persistence
+# Strategy: save umenu index in a named int object with autopattr.
+# On device load, after scan populates the umenu (~2s delay),
+# recall the saved index. Use sel -1 to skip recall on fresh load (no saved state).
 $json2Bytes = New-Object byte[] $json2Size
 [Array]::Copy($origBytes, $json2Start, $json2Bytes, 0, $json2Size)
 $json2Text = [System.Text.Encoding]::UTF8.GetString($json2Bytes)
 
-# Add new boxes for auto-selection: loadbang → delay 1500 → message #1 → umenu (obj-78)
-$autoSelBoxes = @'
+# New boxes: delay, int (stores selection), sel -1 (gate), autopattr
+$persistBoxes = @'
 , 			{
 				"box" : 				{
 					"maxclass" : "newobj",
-					"text" : "loadbang",
-					"patching_rect" : [ 500.0, 11.0, 52.0, 18.0 ],
+					"text" : "delay 2000",
+					"patching_rect" : [ 530.0, 35.0, 64.0, 18.0 ],
 					"fontsize" : 10.0,
-					"id" : "obj-autosel-lb",
+					"id" : "obj-recall-del",
+					"numinlets" : 2,
+					"numoutlets" : 1,
+					"fontname" : "Arial Bold",
+					"outlettype" : [ "bang" ]
+				}
+
+			}
+, 			{
+				"box" : 				{
+					"maxclass" : "newobj",
+					"text" : "i -1",
+					"varname" : "savedIdx",
+					"patching_rect" : [ 530.0, 59.0, 32.5, 18.0 ],
+					"fontsize" : 10.0,
+					"id" : "obj-recall-int",
+					"numinlets" : 2,
+					"numoutlets" : 1,
+					"fontname" : "Arial Bold",
+					"outlettype" : [ "int" ]
+				}
+
+			}
+, 			{
+				"box" : 				{
+					"maxclass" : "newobj",
+					"text" : "sel -1",
+					"patching_rect" : [ 530.0, 83.0, 40.0, 18.0 ],
+					"fontsize" : 10.0,
+					"id" : "obj-recall-sel",
+					"numinlets" : 2,
+					"numoutlets" : 2,
+					"fontname" : "Arial Bold",
+					"outlettype" : [ "bang", "" ]
+				}
+
+			}
+, 			{
+				"box" : 				{
+					"maxclass" : "newobj",
+					"text" : "autopattr @autoname 1",
+					"patching_rect" : [ 530.0, 11.0, 120.0, 18.0 ],
+					"fontsize" : 10.0,
+					"id" : "obj-recall-autopattr",
 					"numinlets" : 1,
-					"numoutlets" : 1,
+					"numoutlets" : 4,
 					"fontname" : "Arial Bold",
-					"outlettype" : [ "bang" ]
-				}
-
-			}
-, 			{
-				"box" : 				{
-					"maxclass" : "newobj",
-					"text" : "delay 1500",
-					"patching_rect" : [ 500.0, 35.0, 64.0, 18.0 ],
-					"fontsize" : 10.0,
-					"id" : "obj-autosel-del",
-					"numinlets" : 2,
-					"numoutlets" : 1,
-					"fontname" : "Arial Bold",
-					"outlettype" : [ "bang" ]
-				}
-
-			}
-, 			{
-				"box" : 				{
-					"maxclass" : "message",
-					"text" : "#1",
-					"patching_rect" : [ 500.0, 59.0, 32.5, 16.0 ],
-					"fontsize" : 10.0,
-					"id" : "obj-autosel-msg",
-					"numinlets" : 2,
-					"numoutlets" : 1,
-					"fontname" : "Arial Bold",
-					"outlettype" : [ "" ]
+					"outlettype" : [ "", "", "", "" ]
 				}
 
 			}
 '@
 
-$autoSelLines = @'
+# Patchlines:
+# live.thisdevice (obj-73) outlet 0 → delay (start countdown after device loads)
+# delay → int left inlet (bang → output stored value)
+# int → sel -1 (filter: if -1, do nothing; otherwise pass through)
+# sel -1 outlet 1 → umenu obj-78 (recall saved selection)
+# umenu obj-78 outlet 0 → int right inlet (store new selection when user picks)
+$persistLines = @'
 , 			{
 				"patchline" : 				{
-					"source" : [ "obj-autosel-lb", 0 ],
-					"destination" : [ "obj-autosel-del", 0 ],
+					"source" : [ "obj-73", 0 ],
+					"destination" : [ "obj-recall-del", 0 ],
 					"hidden" : 0,
 					"midpoints" : [  ]
 				}
@@ -325,8 +348,8 @@ $autoSelLines = @'
 			}
 , 			{
 				"patchline" : 				{
-					"source" : [ "obj-autosel-del", 0 ],
-					"destination" : [ "obj-autosel-msg", 0 ],
+					"source" : [ "obj-recall-del", 0 ],
+					"destination" : [ "obj-recall-int", 0 ],
 					"hidden" : 0,
 					"midpoints" : [  ]
 				}
@@ -334,10 +357,28 @@ $autoSelLines = @'
 			}
 , 			{
 				"patchline" : 				{
-					"source" : [ "obj-autosel-msg", 0 ],
+					"source" : [ "obj-recall-int", 0 ],
+					"destination" : [ "obj-recall-sel", 0 ],
+					"hidden" : 0,
+					"midpoints" : [  ]
+				}
+
+			}
+, 			{
+				"patchline" : 				{
+					"source" : [ "obj-recall-sel", 1 ],
 					"destination" : [ "obj-78", 0 ],
 					"hidden" : 0,
-					"midpoints" : [ 509.5, 734.0, 396.5, 734.0 ]
+					"midpoints" : [ 560.5, 734.0, 396.5, 734.0 ]
+				}
+
+			}
+, 			{
+				"patchline" : 				{
+					"source" : [ "obj-78", 0 ],
+					"destination" : [ "obj-recall-int", 1 ],
+					"hidden" : 0,
+					"midpoints" : [ 396.5, 780.0, 553.0, 780.0 ]
 				}
 
 			}
@@ -348,12 +389,12 @@ $linesIdx2 = $json2Text.IndexOf("`r`n`t`t""lines""")
 if ($linesIdx2 -lt 0) { $linesIdx2 = $json2Text.IndexOf("`n`t`t""lines""") }
 $boxesBracket2 = $json2Text.LastIndexOf("]", $linesIdx2)
 $lastBoxEnd2 = $json2Text.LastIndexOf("}", $boxesBracket2)
-$json2Text = $json2Text.Insert($lastBoxEnd2 + 1, $autoSelBoxes)
+$json2Text = $json2Text.Insert($lastBoxEnd2 + 1, $persistBoxes)
 
 # Insert patchlines before end of lines array in selectTrack
 $endOfPatcher2 = $json2Text.LastIndexOf("]")
 $lastLineEnd2 = $json2Text.LastIndexOf("}", $endOfPatcher2)
-$json2Text = $json2Text.Insert($lastLineEnd2 + 1, $autoSelLines)
+$json2Text = $json2Text.Insert($lastLineEnd2 + 1, $persistLines)
 
 $json2Modified = [System.Text.Encoding]::UTF8.GetBytes($json2Text)
 $newJson2Size = $json2Modified.Length

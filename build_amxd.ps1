@@ -61,9 +61,8 @@ $firstJsonBytes = New-Object byte[] $json1Size
 [Array]::Copy($origBytes, 48, $firstJsonBytes, 0, $json1Size)
 $mainPatcher = [System.Text.Encoding]::UTF8.GetString($firstJsonBytes)
 
-# Mute original ctlout objects by changing them to print (preserves all patchlines/routing)
+# Make NO changes to original objects - only add new ones
 $modified = $mainPatcher
-$modified = $modified -replace '"text"\s*:\s*"ctlout"', '"text" : "print ---muted"'
 
 # Read CC Matrix content and add new objects
 $ccMatrixContent = Get-Content "$projectDir\LooperCCMatrix.maxpat" -Raw
@@ -265,8 +264,14 @@ for ($i = $json1End + 1; $i -lt $json2Start; $i++) { $outputList.Add($origBytes[
 for ($i = $json2Start; $i -le $json2End; $i++) { $outputList.Add($origBytes[$i]) }
 # Sep2 (original bytes)
 for ($i = $json2End + 1; $i -lt $json3Start; $i++) { $outputList.Add($origBytes[$i]) }
-# JSON3 (unchanged)
-for ($i = $json3Start; $i -le $json3End; $i++) { $outputList.Add($origBytes[$i]) }
+# JSON3 (fix overdub color: orange → aquamarine)
+$json3Bytes = New-Object byte[] $json3Size
+[Array]::Copy($origBytes, $json3Start, $json3Bytes, 0, $json3Size)
+$json3Text = [System.Text.Encoding]::UTF8.GetString($json3Bytes)
+$json3Text = $json3Text -replace "240 104 0", "0 210 200"
+$json3Modified = [System.Text.Encoding]::UTF8.GetBytes($json3Text)
+$outputList.AddRange($json3Modified)
+$json3Size = $json3Modified.Length
 # Sep3 + footer (everything from json3End+1 to end of original, but we need to fix footer)
 for ($i = $json3End + 1; $i -lt $dlstStart; $i++) { $outputList.Add($origBytes[$i]) }
 # Footer (copy from original, then fix fields)

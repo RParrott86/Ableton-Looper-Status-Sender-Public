@@ -61,8 +61,18 @@ $firstJsonBytes = New-Object byte[] $json1Size
 [Array]::Copy($origBytes, 48, $firstJsonBytes, 0, $json1Size)
 $mainPatcher = [System.Text.Encoding]::UTF8.GetString($firstJsonBytes)
 
-# Make NO changes to original objects - only add new ones
+# Add bpatcher args so each selectTrack instance auto-selects a different track
+# obj-36 (row 1, y=28) → args 0, obj-8 (row 2, y=54) → args 1,
+# obj-16 (row 3, y=78) → args 2, obj-33 (row 4, y=103) → args 3
 $modified = $mainPatcher
+$modified = $modified -replace '("id"\s*:\s*"obj-36"[^}]*"name"\s*:\s*"selectTrack\.maxpat")', '$1,
+					"args" : [ 0 ]'
+$modified = $modified -replace '("id"\s*:\s*"obj-8"[^}]*"name"\s*:\s*"selectTrack\.maxpat")', '$1,
+					"args" : [ 1 ]'
+$modified = $modified -replace '("id"\s*:\s*"obj-16"[^}]*"name"\s*:\s*"selectTrack\.maxpat")', '$1,
+					"args" : [ 2 ]'
+$modified = $modified -replace '("id"\s*:\s*"obj-33"[^}]*"name"\s*:\s*"selectTrack\.maxpat")', '$1,
+					"args" : [ 3 ]'
 
 # Read CC Matrix content and add new objects
 $ccMatrixContent = Get-Content "$projectDir\LooperCCMatrix.maxpat" -Raw
@@ -252,6 +262,103 @@ $modifiedBytes = [System.Text.Encoding]::UTF8.GetBytes($modified)
 $newJson1Size = $modifiedBytes.Length
 Write-Host "New JSON1 size: $newJson1Size bytes (was $json1Size)"
 
+# Modify JSON2 (selectTrack.maxpat) to add auto-selection based on #1 argument
+$json2Bytes = New-Object byte[] $json2Size
+[Array]::Copy($origBytes, $json2Start, $json2Bytes, 0, $json2Size)
+$json2Text = [System.Text.Encoding]::UTF8.GetString($json2Bytes)
+
+# Add new boxes for auto-selection: loadbang → delay 1500 → message #1 → umenu (obj-78)
+$autoSelBoxes = @'
+, 			{
+				"box" : 				{
+					"maxclass" : "newobj",
+					"text" : "loadbang",
+					"patching_rect" : [ 500.0, 11.0, 52.0, 18.0 ],
+					"fontsize" : 10.0,
+					"id" : "obj-autosel-lb",
+					"numinlets" : 1,
+					"numoutlets" : 1,
+					"fontname" : "Arial Bold",
+					"outlettype" : [ "bang" ]
+				}
+
+			}
+, 			{
+				"box" : 				{
+					"maxclass" : "newobj",
+					"text" : "delay 1500",
+					"patching_rect" : [ 500.0, 35.0, 64.0, 18.0 ],
+					"fontsize" : 10.0,
+					"id" : "obj-autosel-del",
+					"numinlets" : 2,
+					"numoutlets" : 1,
+					"fontname" : "Arial Bold",
+					"outlettype" : [ "bang" ]
+				}
+
+			}
+, 			{
+				"box" : 				{
+					"maxclass" : "message",
+					"text" : "#1",
+					"patching_rect" : [ 500.0, 59.0, 32.5, 16.0 ],
+					"fontsize" : 10.0,
+					"id" : "obj-autosel-msg",
+					"numinlets" : 2,
+					"numoutlets" : 1,
+					"fontname" : "Arial Bold",
+					"outlettype" : [ "" ]
+				}
+
+			}
+'@
+
+$autoSelLines = @'
+, 			{
+				"patchline" : 				{
+					"source" : [ "obj-autosel-lb", 0 ],
+					"destination" : [ "obj-autosel-del", 0 ],
+					"hidden" : 0,
+					"midpoints" : [  ]
+				}
+
+			}
+, 			{
+				"patchline" : 				{
+					"source" : [ "obj-autosel-del", 0 ],
+					"destination" : [ "obj-autosel-msg", 0 ],
+					"hidden" : 0,
+					"midpoints" : [  ]
+				}
+
+			}
+, 			{
+				"patchline" : 				{
+					"source" : [ "obj-autosel-msg", 0 ],
+					"destination" : [ "obj-78", 0 ],
+					"hidden" : 0,
+					"midpoints" : [ 509.5, 734.0, 396.5, 734.0 ]
+				}
+
+			}
+'@
+
+# Insert boxes before end of boxes array in selectTrack
+$linesIdx2 = $json2Text.IndexOf("`r`n`t`t""lines""")
+if ($linesIdx2 -lt 0) { $linesIdx2 = $json2Text.IndexOf("`n`t`t""lines""") }
+$boxesBracket2 = $json2Text.LastIndexOf("]", $linesIdx2)
+$lastBoxEnd2 = $json2Text.LastIndexOf("}", $boxesBracket2)
+$json2Text = $json2Text.Insert($lastBoxEnd2 + 1, $autoSelBoxes)
+
+# Insert patchlines before end of lines array in selectTrack
+$endOfPatcher2 = $json2Text.LastIndexOf("]")
+$lastLineEnd2 = $json2Text.LastIndexOf("}", $endOfPatcher2)
+$json2Text = $json2Text.Insert($lastLineEnd2 + 1, $autoSelLines)
+
+$json2Modified = [System.Text.Encoding]::UTF8.GetBytes($json2Text)
+$newJson2Size = $json2Modified.Length
+Write-Host "New JSON2 size: $newJson2Size bytes (was $json2Size)"
+
 # Assemble output
 $outputList = New-Object System.Collections.Generic.List[byte]
 # Header
@@ -260,8 +367,8 @@ for ($i = 0; $i -lt 48; $i++) { $outputList.Add($origBytes[$i]) }
 $outputList.AddRange($modifiedBytes)
 # Sep1 (original bytes)
 for ($i = $json1End + 1; $i -lt $json2Start; $i++) { $outputList.Add($origBytes[$i]) }
-# JSON2 (unchanged)
-for ($i = $json2Start; $i -le $json2End; $i++) { $outputList.Add($origBytes[$i]) }
+# JSON2 (modified with auto-select)
+$outputList.AddRange($json2Modified)
 # Sep2 (original bytes)
 for ($i = $json2End + 1; $i -lt $json3Start; $i++) { $outputList.Add($origBytes[$i]) }
 # JSON3 (fix overdub color: orange → aquamarine)
@@ -282,7 +389,7 @@ Write-Host "Output size: $($output.Length) bytes"
 
 # Calculate correct values
 $newJson2StartByte = 48 + $newJson1Size + $sep1Size
-$newJson3StartByte = $newJson2StartByte + $json2Size + $sep2Size
+$newJson3StartByte = $newJson2StartByte + $newJson2Size + $sep2Size
 $newDlstByte = $newJson3StartByte + $json3Size + $sep3Size
 
 # Fix header[28-31] LE: total file size - 32
@@ -305,7 +412,7 @@ $footerStartInOutput = $newDlstByte
 # sz32 values: JSON size + trailing separator
 $sz32Values = @(
     [uint32]($newJson1Size + $sep1Size),   # json1 + sep1
-    [uint32]($json2Size + $sep2Size),       # json2 + sep2  
+    [uint32]($newJson2Size + $sep2Size),   # json2 + sep2  
     [uint32]($json3Size + $sep3Size)        # json3 + sep3
 )
 
